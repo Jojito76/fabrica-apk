@@ -1,0 +1,62 @@
+plugins {
+    id 'com.android.application'
+}
+
+// ===== Datos de la app: llegan desde GitHub Actions con -P =====
+def appName     = (project.findProperty('appName') ?: 'Mi App').toString()
+def appUrl      = (project.findProperty('appUrl') ?: 'https://example.com').toString()
+def appId       = (project.findProperty('appId') ?: 'com.juanjo.miapp').toString()
+def useCursor   = (project.findProperty('useCursor') ?: 'true').toString().toBoolean()
+def desktopMode = (project.findProperty('desktopMode') ?: 'false').toString().toBoolean()
+def vCode       = (project.findProperty('versionCode') ?: '1').toString().toInteger()
+
+android {
+    namespace 'com.webapk.shell'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId appId
+        minSdk 21
+        targetSdk 34
+        versionCode vCode
+        versionName "1.0.${vCode}"
+
+        resValue "string", "app_name", appName.replace("'", "\\'")
+        buildConfigField "String", "START_URL", "\"${appUrl}\""
+        buildConfigField "boolean", "USE_CURSOR", "${useCursor}"
+        buildConfigField "boolean", "DESKTOP_MODE", "${desktopMode}"
+    }
+
+    signingConfigs {
+        release {
+            def ks = System.getenv('KEYSTORE_FILE')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS')
+                keyPassword System.getenv('KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
