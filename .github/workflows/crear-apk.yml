@@ -1,0 +1,141 @@
+name: Crear APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      nombre:
+        description: "Nombre de la app (el que verás en la tele)"
+        required: true
+        default: "Veo TV"
+      url:
+        description: "Web que abrirá la app (con https://)"
+        required: true
+      id_paquete:
+        description: "ID único de la app (minúsculas y puntos, ej: com.juanjo.veotv)"
+        required: true
+        default: "com.juanjo.veotv"
+      icono_url:
+        description: "Enlace a una imagen PNG/JPG para el icono (opcional)"
+        required: false
+        default: ""
+      cursor:
+        description: "Cursor tipo ratón para el mando (recomendado en TV)"
+        type: boolean
+        default: true
+      modo_escritorio:
+        description: "Pedir la versión de ordenador de la web"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      NOMBRE: ${{ inputs.nombre }}
+      APP_URL: ${{ inputs.url }}
+      APP_ID: ${{ inputs.id_paquete }}
+      ICONO_URL: ${{ inputs.icono_url }}
+      CURSOR: ${{ inputs.cursor }}
+      ESCRITORIO: ${{ inputs.modo_escritorio }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Comprobar datos
+        run: |
+          if ! [[ "$APP_ID" =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]]; then
+            echo "::error::El ID '$APP_ID' no vale. Usa algo como com.juanjo.veotv (minúsculas, sin espacios, con puntos)"
+            exit 1
+          fi
+          if ! [[ "$APP_URL" =~ ^https?://[^[:space:]\"\\]+$ ]]; then
+            echo "::error::La URL tiene que empezar por https:// y no llevar espacios ni comillas"
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Iconos y banner
+        run: |
+          pip install --quiet pillow
+          ARGS=()
+          if [ -n "$ICONO_URL" ]; then
+            if curl -fsSL --max-time 30 -o /tmp/icono "$ICONO_URL"; then
+              ARGS=(--icono /tmp/icono)
+            else
+              echo "::warning::No se pudo descargar el icono, uso uno con la inicial"
+            fi
+          fi
+          python tools/generar_iconos.py --nombre "$NOMBRE" --res app/src/main/res "${ARGS[@]}"
+
+      - name: Llave de firma
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          KS="$RUNNER_TEMP/llave.jks"
+          KS_PASS=$(printf '%s' "$KS_PASS" | tr -d ' \r\n')
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KS_PASS" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$KS"
+            ALIAS=$(keytool -list -keystore "$KS" -storepass "$KS_PASS" 2>/dev/null | grep -i PrivateKeyEntry | head -1 | cut -d, -f1)
+            if [ -z "$ALIAS" ]; then
+              echo "::error::No puedo abrir la llave. Revisa que KEYSTORE_PASSWORD sea la contraseña de LEEME.txt y KEYSTORE_BASE64 el contenido completo del .txt"
+              exit 1
+            fi
+            echo "Usando tu llave (alias: $ALIAS)"
+            echo "KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No hay llave guardada: firmo con una temporal. Para ACTUALIZAR esta app tendrás que desinstalar la anterior."
+            keytool -genkeypair -keystore "$KS" -alias temporal -keyalg RSA -keysize 2048 \
+              -validity 10000 -storepass temporal123 -keypass temporal123 -dname "CN=Temporal"
+            echo "KEYSTORE_PASSWORD=temporal123" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=temporal" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=temporal123" >> "$GITHUB_ENV"
+          fi
+          echo "KEYSTORE_FILE=$KS" >> "$GITHUB_ENV"
+
+      - name: Compilar APK
+        run: |
+          gradle assembleRelease --no-daemon \
+            -PappName="$NOMBRE" \
+            -PappUrl="$APP_URL" \
+            -PappId="$APP_ID" \
+            -PuseCursor="$CURSOR" \
+            -PdesktopMode="$ESCRITORIO" \
+            -PversionCode="${{ github.run_number }}"
+
+      - name: Preparar archivo
+        run: |
+          SLUG=$(echo "$NOMBRE" | iconv -f utf8 -t ascii//TRANSLIT | tr -cs 'A-Za-z0-9' '-' | sed 's/^-//;s/-$//')
+          [ -z "$SLUG" ] && SLUG=app
+          FILE="${SLUG}-v${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$FILE"
+          echo "APK_FILE=$FILE" >> "$GITHUB_ENV"
+          ls -la "$FILE"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APK_FILE }}
+          path: ${{ env.APK_FILE }}
+
+      - name: Publicar en Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: ${{ inputs.nombre }} (v${{ github.run_number }})
+          body: "Web: ${{ inputs.url }} · ID: ${{ inputs.id_paquete }}"
+          files: ${{ env.APK_FILE }}
