@@ -80,22 +80,26 @@ jobs:
           fi
           python tools/generar_iconos.py --nombre "$NOMBRE" --res app/src/main/res "${ARGS[@]}"
 
-      - name: Llave de firma
+     - name: Llave de firma
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
-          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KS_KEYPASS: ${{ secrets.KEY_PASSWORD }}
         run: |
           KS="$RUNNER_TEMP/llave.jks"
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$KS"
+          KS_PASS=$(printf '%s' "$KS_PASS" | tr -d ' \r\n')
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KS_PASS" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$KS"
+            ALIAS=$(keytool -list -keystore "$KS" -storepass "$KS_PASS" 2>/dev/null | grep -i PrivateKeyEntry | head -1 | cut -d, -f1)
+            if [ -z "$ALIAS" ]; then
+              echo "::error::No puedo abrir la llave. Revisa que KEYSTORE_PASSWORD sea la contraseña de LEEME.txt y KEYSTORE_BASE64 el contenido completo del .txt"
+              exit 1
+            fi
+            echo "Usando tu llave (alias: $ALIAS)"
             echo "KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS=$KS_ALIAS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$KS_KEYPASS" >> "$GITHUB_ENV"
-            echo "Usando tu llave guardada"
+            echo "KEY_ALIAS=$ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
           else
-            echo "::warning::No hay llave guardada: firmo con una temporal. Para ACTUALIZAR esta app tendrás que desinstalar la anterior. Ejecuta 'Crear llave' una vez para evitarlo."
+            echo "::warning::No hay llave guardada: firmo con una temporal. Para ACTUALIZAR esta app tendrás que desinstalar la anterior."
             keytool -genkeypair -keystore "$KS" -alias temporal -keyalg RSA -keysize 2048 \
               -validity 10000 -storepass temporal123 -keypass temporal123 -dname "CN=Temporal"
             echo "KEYSTORE_PASSWORD=temporal123" >> "$GITHUB_ENV"
@@ -103,7 +107,6 @@ jobs:
             echo "KEY_PASSWORD=temporal123" >> "$GITHUB_ENV"
           fi
           echo "KEYSTORE_FILE=$KS" >> "$GITHUB_ENV"
-
       - name: Compilar APK
         run: |
           gradle assembleRelease --no-daemon \
