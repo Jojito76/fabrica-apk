@@ -1,0 +1,38 @@
+name: Crear llave (solo una vez)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  llave:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Generar llave
+        run: |
+          mkdir salida
+          PASS=$(openssl rand -hex 16)
+          keytool -genkeypair -keystore salida/mi-llave.jks -alias juanjo -keyalg RSA -keysize 2048 \
+            -validity 10000 -storepass "$PASS" -keypass "$PASS" -dname "CN=Juanjo, C=ES"
+          base64 -w0 salida/mi-llave.jks > salida/KEYSTORE_BASE64.txt
+          cat > salida/LEEME.txt <<FIN
+          Crea estos 4 secretos en GitHub (Settings > Secrets and variables > Actions > New repository secret):
+
+          KEYSTORE_BASE64   = todo el contenido de KEYSTORE_BASE64.txt
+          KEYSTORE_PASSWORD = $PASS
+          KEY_ALIAS         = juanjo
+          KEY_PASSWORD      = $PASS
+
+          Guarda este zip en un sitio seguro. Si pierdes la llave, tus apps
+          no se podrán actualizar (habrá que desinstalar e instalar de nuevo).
+          FIN
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mi-llave-SECRETA
+          path: salida/
+          retention-days: 1
